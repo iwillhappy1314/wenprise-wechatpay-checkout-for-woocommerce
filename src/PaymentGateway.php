@@ -210,7 +210,7 @@ class PaymentGateway extends \WC_Payment_Gateway {
 			],
 			'app_secret'      => [
 				'title'       => __( 'WeChat Official Account Developer Password(AppSecret)', 'wenprise-wechatpay-checkout-for-woocommerce' ),
-				'type'        => 'text',
+				'type'        => 'password',
 				'description' => __( 'Enter your WeChat Official Account Developer Password(AppSecret). Setup and obtain it in "Settings and Development > Basic configuration".', 'wenprise-wechatpay-checkout-for-woocommerce' ),
 			],
 			'mini_app_id'     => [
@@ -220,7 +220,7 @@ class PaymentGateway extends \WC_Payment_Gateway {
 			],
 			'mini_app_secret' => [
 				'title'       => __( 'WeChat MiniApp AppSecret(小程序密钥)', 'wenprise-wechatpay-checkout-for-woocommerce' ),
-				'type'        => 'text',
+				'type'        => 'password',
 				'description' => __( 'Enter your WeChat MiniApp AppSecret. Setup and obtain it in 「开发 > 开发管理 > 开发设置」。', 'wenprise-wechatpay-checkout-for-woocommerce' ),
 			],
 			'mch_id'          => [
@@ -230,7 +230,7 @@ class PaymentGateway extends \WC_Payment_Gateway {
 			],
 			'api_key'         => [
 				'title'       => __( 'WeChatPay APIv2 Secret', 'wenprise-wechatpay-checkout-for-woocommerce' ),
-				'type'        => 'text',
+				'type'        => 'password',
 				'description' => sprintf( __( 'Enter your WeChatPay APIv2 Secret that Setup in <a target=_blank href="%s">here</a>。支付授权目录和 H5 支付域名为： %s, 扫码回调链接为: %s.', 'wenprise-wechatpay-checkout-for-woocommerce' ), 'https://pay.weixin.qq.com/index.php/core/cert/api_cert', home_url(), home_url( 'wc-api/wprs-wc-wechatpay-notify/' ) ),
 			],
 			'cert_path'       => [
@@ -285,58 +285,56 @@ class PaymentGateway extends \WC_Payment_Gateway {
 
 
 	/**
-	 * 添加前端脚本
+	 * 校验支付页订单访问权限后，加载资源并输出订单脚本数据。
 	 */
 	public function enqueue_script() {
-		$order_id = get_query_var( 'order-pay' );
+		$order_id = absint( get_query_var( 'order-pay' ) );
 
-		if ( Helpers::is_mini_app() ) {
-			$jssdk = new SDK( $this->mini_app_id, $this->mini_app_secret );
-		} else {
-			$jssdk = new SDK( $this->app_id, $this->app_secret );
+		if ( ! $order_id || isset( $_GET[ 'pay_for_order' ] ) || ! is_checkout_pay_page() ) {
+			return;
 		}
 
-		$signPackage = $jssdk->GetSignPackage();
+		$order_key = isset( $_GET[ 'key' ] ) && is_string( $_GET[ 'key' ] ) ? wc_clean( wp_unslash( $_GET[ 'key' ] ) ) : '';
+		$order     = $this->get_accessible_order( $order_id, $order_key );
 
-		if ( $order_id ) {
-			$order = wc_get_order( $order_id );
-			if ( WENPRISE_WECHATPAY_WOOCOMMERCE_ID === $order->get_payment_method() ) {
+		if ( ! $order ) {
+			return;
+		}
 
-				if ( ! isset( $_GET[ 'pay_for_order' ] ) && is_checkout_pay_page() ) {
-
-					if ( Helpers::is_wechat() ) {
-						wp_enqueue_script( 'wprs-wc-wechatpay-js-sdk', 'https://res.wx.qq.com/open/js/jweixin-1.6.2.js', [ 'jquery' ], '1.6.2', true );
-						wp_enqueue_script( 'wprs-wc-wechatpay-mpweb', WENPRISE_WECHATPAY_URL . '/frontend/mpweb.js', [ 'jquery' ], WENPRISE_WECHATPAY_VERSION, true );
-					}
-
-					wp_enqueue_style( 'wprs-wc-wechatpay-style', WENPRISE_WECHATPAY_URL . '/frontend/styles.css', [], WENPRISE_WECHATPAY_VERSION, false );
-
-					$suffix = Constants::is_true( 'SCRIPT_DEBUG' ) ? '' : '.min';
-					wp_enqueue_script( 'qrcode', WC()->plugin_url() . '/assets/js/jquery-qrcode/jquery.qrcode' . $suffix . '.js', [ 'jquery' ], WENPRISE_WECHATPAY_VERSION );
-					wp_enqueue_script( 'wprs-wc-wechatpay-scripts', WENPRISE_WECHATPAY_URL . '/frontend/script.js', [ 'jquery', 'jquery-blockui', 'qrcode' ], WENPRISE_WECHATPAY_VERSION, true );
-
-					if ( Helpers::is_wechat() ) {
-						wp_localize_script( 'wprs-wc-wechatpay-mpweb', 'WpWooWechatPaySign', (array) $signPackage );
-					}
-
-					if ( ! empty( $order ) && Helpers::is_wechat() ) {
-						$order_data = $order->get_meta( 'wprs_wc_wechat_order_data' );
-						wp_localize_script( 'wprs-wc-wechatpay-mpweb', 'WpWooWechatPayOrder', (array) $order_data );
-					}
-
-					$data_handle = Helpers::is_wechat() ? 'wprs-wc-wechatpay-mpweb' : 'wprs-wc-wechatpay-scripts';
-					wp_localize_script( $data_handle, 'WpWooWechatData', [
-						'return_url'  => $this->get_return_url( $order ),
-						'bridge_url'  => WC()->api_request_url( 'wprs-wc-wechatpay-bridge' ),
-						'query_url'   => WC()->api_request_url( 'wprs-wc-wechatpay-query' ),
-						'refresh_url' => WC()->api_request_url( 'wprs-wc-wechatpay-refresh-qrcode' ),
-						'nonce'       => wp_create_nonce( 'wprs_wc_wechatpay_qrcode' ),
-					] );
-
-				}
-
+		if ( Helpers::is_wechat() ) {
+			if ( Helpers::is_mini_app() ) {
+				$jssdk = new SDK( $this->mini_app_id, $this->mini_app_secret );
+			} else {
+				$jssdk = new SDK( $this->app_id, $this->app_secret );
 			}
+
+			$sign_package = $jssdk->GetSignPackage();
+
+			wp_enqueue_script( 'wprs-wc-wechatpay-js-sdk', 'https://res.wx.qq.com/open/js/jweixin-1.6.2.js', [ 'jquery' ], '1.6.2', true );
+			wp_enqueue_script( 'wprs-wc-wechatpay-mpweb', WENPRISE_WECHATPAY_URL . '/frontend/mpweb.js', [ 'jquery' ], WENPRISE_WECHATPAY_VERSION, true );
 		}
+
+		wp_enqueue_style( 'wprs-wc-wechatpay-style', WENPRISE_WECHATPAY_URL . '/frontend/styles.css', [], WENPRISE_WECHATPAY_VERSION, false );
+
+		$suffix = Constants::is_true( 'SCRIPT_DEBUG' ) ? '' : '.min';
+		wp_enqueue_script( 'qrcode', WC()->plugin_url() . '/assets/js/jquery-qrcode/jquery.qrcode' . $suffix . '.js', [ 'jquery' ], WENPRISE_WECHATPAY_VERSION );
+		wp_enqueue_script( 'wprs-wc-wechatpay-scripts', WENPRISE_WECHATPAY_URL . '/frontend/script.js', [ 'jquery', 'jquery-blockui', 'qrcode' ], WENPRISE_WECHATPAY_VERSION, true );
+
+		if ( Helpers::is_wechat() ) {
+			wp_localize_script( 'wprs-wc-wechatpay-mpweb', 'WpWooWechatPaySign', (array) $sign_package );
+
+			$order_data = $order->get_meta( 'wprs_wc_wechat_order_data' );
+			wp_localize_script( 'wprs-wc-wechatpay-mpweb', 'WpWooWechatPayOrder', (array) $order_data );
+		}
+
+		$data_handle = Helpers::is_wechat() ? 'wprs-wc-wechatpay-mpweb' : 'wprs-wc-wechatpay-scripts';
+		wp_localize_script( $data_handle, 'WpWooWechatData', [
+			'return_url'  => $this->get_return_url( $order ),
+			'bridge_url'  => WC()->api_request_url( 'wprs-wc-wechatpay-bridge' ),
+			'query_url'   => WC()->api_request_url( 'wprs-wc-wechatpay-query' ),
+			'refresh_url' => WC()->api_request_url( 'wprs-wc-wechatpay-refresh-qrcode' ),
+			'nonce'       => wp_create_nonce( 'wprs_wc_wechatpay_qrcode' ),
+		] );
 
 	}
 
@@ -395,7 +393,9 @@ class PaymentGateway extends \WC_Payment_Gateway {
 	 */
 	public function is_available(): bool {
 
-		$is_available = 'yes' === $this->enabled;
+		$is_available = 'yes' === $this->enabled
+		                && trim( (string) $this->mch_id ) !== ''
+		                && trim( (string) $this->api_key ) !== '';
 
 		if ( $this->multi_currency_enabled ) {
 			if ( ! $this->exchange_rate && ! in_array( get_woocommerce_currency(), [ 'RMB', 'CNY' ] ) ) {
@@ -662,6 +662,76 @@ class PaymentGateway extends \WC_Payment_Gateway {
 
 
 	/**
+	 * 根据微信商户订单号严格解析并校验 WooCommerce 订单。
+	 *
+	 * @param string $out_trade_no 微信商户订单号。
+	 *
+	 * @return \WC_Order|false
+	 */
+	private function get_order_by_out_trade_no( string $out_trade_no ) {
+		$prefix = (string) $this->order_prefix;
+
+		if ( $prefix !== '' ) {
+			if ( strpos( $out_trade_no, $prefix ) !== 0 ) {
+				return false;
+			}
+
+			$remaining = substr( $out_trade_no, strlen( $prefix ) );
+		} else {
+			$remaining = $out_trade_no;
+		}
+
+		if ( ! preg_match( '/^([1-9][0-9]*)(?:_retry[1-9][0-9]*)?$/', $remaining, $matches ) ) {
+			return false;
+		}
+
+		$order = wc_get_order( (int) $matches[ 1 ] );
+
+		return $order instanceof \WC_Order ? $order : false;
+	}
+
+
+	/**
+	 * 检查微信回调中的商户号与应用 ID 是否与当前站点配置一致。
+	 *
+	 * @param mixed $data 微信支付回调数据。
+	 *
+	 * @return bool
+	 */
+	private function is_notify_merchant_valid( $data ): bool {
+		if ( ! is_array( $data ) ) {
+			return false;
+		}
+
+		$expected_mch_id = trim( (string) $this->mch_id );
+		$notify_mch_id   = isset( $data[ 'mch_id' ] ) && is_scalar( $data[ 'mch_id' ] ) ? trim( (string) $data[ 'mch_id' ] ) : '';
+
+		if ( $expected_mch_id === '' || $notify_mch_id === '' || ! hash_equals( $expected_mch_id, $notify_mch_id ) ) {
+			return false;
+		}
+
+		$allowed_app_ids = array_values( array_filter( [
+			trim( (string) $this->app_id ),
+			trim( (string) $this->mini_app_id ),
+		] ) );
+
+		$notify_app_id = isset( $data[ 'appid' ] ) && is_scalar( $data[ 'appid' ] ) ? trim( (string) $data[ 'appid' ] ) : '';
+
+		if ( empty( $allowed_app_ids ) || $notify_app_id === '' ) {
+			return false;
+		}
+
+		foreach ( $allowed_app_ids as $allowed_app_id ) {
+			if ( hash_equals( $allowed_app_id, $notify_app_id ) ) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+
+	/**
 	 * WooCommerce 支付处理 function/method.
 	 *
 	 * @inheritdoc
@@ -707,7 +777,7 @@ class PaymentGateway extends \WC_Payment_Gateway {
 			[
 				'body'             => sprintf( __( 'Pay for order %1$s at %2$s', 'wenprise-wechatpay-checkout-for-woocommerce' ), $order_no, get_bloginfo( 'name' ) ),
 				'out_trade_no'     => $order_no,
-				'total_fee'        => $total * 100,
+				'total_fee'        => (int) round( (float) $total * 100 ),
 				'spbill_create_ip' => Helpers::get_client_ip(),
 				'fee_type'         => 'CNY',
 			]
@@ -828,8 +898,8 @@ class PaymentGateway extends \WC_Payment_Gateway {
 		}
 
 		$order_id  = isset( $post_data[ 'order_id' ] ) ? absint( $post_data[ 'order_id' ] ) : 0;
-		$order_key = isset( $post_data[ 'order_key' ] ) ? wc_clean( wp_unslash( $post_data[ 'order_key' ] ) ) : '';
-		$open_id   = isset( $post_data[ 'open_id' ] ) ? sanitize_text_field( wp_unslash( $post_data[ 'open_id' ] ) ) : '';
+		$order_key = isset( $post_data[ 'order_key' ] ) && is_string( $post_data[ 'order_key' ] ) ? wc_clean( wp_unslash( $post_data[ 'order_key' ] ) ) : '';
+		$open_id   = isset( $post_data[ 'open_id' ] ) && is_string( $post_data[ 'open_id' ] ) ? sanitize_text_field( wp_unslash( $post_data[ 'open_id' ] ) ) : '';
 
 		$order = $this->get_accessible_order( $order_id, $order_key );
 
@@ -840,20 +910,11 @@ class PaymentGateway extends \WC_Payment_Gateway {
 		$gateway = $this->get_gateway( 'mini_app' );
 
 		$order_no = $this->get_order_number( $order_id );
-		$total    = $order->get_total();
-
-		$exchange_rate = (float) $this->get_option( 'exchange_rate' );
-		if ( $exchange_rate <= 0 ) {
-			$exchange_rate = 1;
-		}
-
-		$total = round( $total * $exchange_rate, get_option( 'woocommerce_price_num_decimals' ) );
-		$total = number_format( $total, get_option( 'woocommerce_price_num_decimals' ), '.', '' );
 
 		$order_data = [
 			'body'             => sprintf( __( 'Pay for order %1$s at %2$s', 'wenprise-wechatpay-checkout-for-woocommerce' ), $order_no, get_bloginfo( 'name' ) ),
 			'out_trade_no'     => $order_no,
-			'total_fee'        => $total * 100,
+			'total_fee'        => $this->get_order_total_fee( $order ),
 			'spbill_create_ip' => Helpers::get_client_ip(),
 			'fee_type'         => 'CNY',
 			'open_id'          => $open_id,
@@ -898,6 +959,10 @@ class PaymentGateway extends \WC_Payment_Gateway {
 		$gateway->setKeyPath( $this->key_path );
 
 		$order = wc_get_order( $order_id );
+		if ( ! $order instanceof \WC_Order ) {
+			return false;
+		}
+
 		$total = $order->get_total();
 
 		$exchange_rate = (float) $this->get_option( 'exchange_rate' );
@@ -917,8 +982,8 @@ class PaymentGateway extends \WC_Payment_Gateway {
 			'transaction_id' => $order->get_transaction_id(),
 			'out_trade_no'   => $this->get_order_number( $order_id ),
 			'out_refund_no'  => 'refund_' . $order_id . '_' . wp_rand( 1000, 9999 ),
-			'total_fee'      => $total * 100,      //=0.01
-			'refund_fee'     => $refund_fee * 100, //=0.01
+			'total_fee'      => (int) round( (float) $total * 100 ),      //=0.01
+			'refund_fee'     => (int) round( (float) $refund_fee * 100 ), //=0.01
 		] );
 
 		/** @var \Wenprise\Wechatpay\Omnipay\WechatPay\Message\BaseAbstractResponse $response */
@@ -950,14 +1015,25 @@ class PaymentGateway extends \WC_Payment_Gateway {
 	 * 处理支付接口异步返回的信息
 	 */
 	public function listen_notify() {
-		$gateway = $this->get_gateway();
+		// 未配置 API 密钥或商户号时直接拒绝回调，防止空密钥伪造签名。
+		if ( trim( (string) $this->api_key ) === '' || trim( (string) $this->mch_id ) === '' ) {
+			status_header( 403 );
+			exit;
+		}
+
+		$gateway         = $this->get_gateway();
 		$raw_notify_data = file_get_contents( 'php://input' );
 
-		error_log( '[wprs-wc-wechatpay] ' . wp_json_encode( [
+		$this->log( wp_json_encode( [
 			'event'      => 'wechatpay_notify_received',
 			'time'       => current_time( 'mysql' ),
-			'raw_length' => strlen( $raw_notify_data ),
+			'raw_length' => is_string( $raw_notify_data ) ? strlen( $raw_notify_data ) : 0,
 		], JSON_UNESCAPED_UNICODE ) );
+
+		if ( ! is_string( $raw_notify_data ) || trim( $raw_notify_data ) === '' ) {
+			status_header( 400 );
+			exit;
+		}
 
 		$options = [
 			'request_params' => $raw_notify_data,
@@ -970,49 +1046,41 @@ class PaymentGateway extends \WC_Payment_Gateway {
 			$response = $request->send();
 			$data     = $response->getRequestData();
 
-			$out_trade_no = $data[ 'out_trade_no' ];
-			$notify_out_trade_no = $out_trade_no;
-
-			// 处理带有重试标记的订单号
-			if ( strpos( $out_trade_no, '_retry' ) !== false ) {
-				$parts        = explode( '_retry', $out_trade_no );
-				$out_trade_no = $parts[ 0 ];
+			if ( ! $response->isPaid() || ! is_array( $data ) || empty( $data[ 'out_trade_no' ] ) || ! is_string( $data[ 'out_trade_no' ] ) ) {
+				$this->log( wp_json_encode( [
+					'event'         => 'wechatpay_notify_rejected',
+					'reason'        => 'invalid_signature_or_payload',
+					'response_data' => $response->getData(),
+				], JSON_UNESCAPED_UNICODE ) );
+				status_header( 403 );
+				exit;
 			}
 
-			if ( is_numeric( $out_trade_no ) ) {
-				if ( ! empty( $this->order_prefix ) ) {
-					$order_id = (int) str_replace( $this->order_prefix, '', $out_trade_no );
-				} else {
-					$order_id = (int) $out_trade_no;
-				}
-			} else {
-				$order_id = (int) str_replace( $this->order_prefix, '', $out_trade_no );
-			}
+			$notify_out_trade_no = $data[ 'out_trade_no' ];
+			$order               = $this->get_order_by_out_trade_no( $notify_out_trade_no );
+			$order_id            = $order instanceof \WC_Order ? $order->get_id() : 0;
+			$is_wechatpay_order  = $this->is_wechatpay_order( $order );
+			$is_merchant_valid   = $this->is_notify_merchant_valid( $data );
+			$is_amount_valid     = $order instanceof \WC_Order && $this->is_notify_amount_valid( $order, $data );
 
-			$order = wc_get_order( $order_id );
-			$is_paid = $response->isPaid();
-			$is_wechatpay_order = $this->is_wechatpay_order( $order );
-			$is_amount_valid = $order instanceof \WC_Order && $this->is_notify_amount_valid( $order, $data );
-
-			error_log( '[wprs-wc-wechatpay] ' . wp_json_encode( [
-				'event'               => 'wechatpay_notify_parsed',
-				'out_trade_no'        => $notify_out_trade_no,
-				'normalized_trade_no' => $out_trade_no,
-				'order_id'            => $order_id,
-				'transaction_id'      => isset( $data[ 'transaction_id' ] ) ? $data[ 'transaction_id' ] : '',
-				'total_fee'           => isset( $data[ 'total_fee' ] ) ? $data[ 'total_fee' ] : '',
-				'is_paid'             => $is_paid,
-				'is_wechatpay_order'  => $is_wechatpay_order,
-				'is_amount_valid'     => $is_amount_valid,
+			$this->log( wp_json_encode( [
+				'event'              => 'wechatpay_notify_parsed',
+				'out_trade_no'       => $notify_out_trade_no,
+				'order_id'           => $order_id,
+				'transaction_id'     => isset( $data[ 'transaction_id' ] ) ? $data[ 'transaction_id' ] : '',
+				'total_fee'          => isset( $data[ 'total_fee' ] ) ? $data[ 'total_fee' ] : '',
+				'is_wechatpay_order' => $is_wechatpay_order,
+				'is_merchant_valid'  => $is_merchant_valid,
+				'is_amount_valid'    => $is_amount_valid,
 			], JSON_UNESCAPED_UNICODE ) );
 
-			if ( $is_paid && $is_wechatpay_order && $is_amount_valid ) {
+			if ( $is_wechatpay_order && $is_merchant_valid && $is_amount_valid ) {
 				// 支付成功后重置重试计数
 				$order->update_meta_data( '_wprs_wechat_pay_retry_count', 0 );
 				$order->save();
 
 				$this->complete_order( $order, $data );
-				error_log( '[wprs-wc-wechatpay] ' . wp_json_encode( [
+				$this->log( wp_json_encode( [
 					'event'          => 'wechatpay_notify_completed',
 					'order_id'       => $order->get_id(),
 					'transaction_id' => isset( $data[ 'transaction_id' ] ) ? $data[ 'transaction_id' ] : '',
@@ -1024,21 +1092,17 @@ class PaymentGateway extends \WC_Payment_Gateway {
 				exit;
 			} else {
 				$error = $response->getData();
-				error_log( '[wprs-wc-wechatpay] ' . wp_json_encode( [
+				$this->log( wp_json_encode( [
 					'event'              => 'wechatpay_notify_rejected',
 					'order_id'           => $order_id,
-					'is_paid'            => $is_paid,
 					'is_wechatpay_order' => $is_wechatpay_order,
+					'is_merchant_valid'  => $is_merchant_valid,
 					'is_amount_valid'    => $is_amount_valid,
 					'response_data'      => $error,
 				], JSON_UNESCAPED_UNICODE ) );
-
-				if ( $this->is_debug_mod ) {
-					wc_add_notice( $error, 'error' );
-				}
 			}
-		} catch ( \Exception $e ) {
-			error_log( '[wprs-wc-wechatpay] ' . wp_json_encode( [
+		} catch ( \Throwable $e ) {
+			$this->log( wp_json_encode( [
 				'event'   => 'wechatpay_notify_exception',
 				'message' => $e->getMessage(),
 			], JSON_UNESCAPED_UNICODE ) );
@@ -1306,8 +1370,13 @@ class PaymentGateway extends \WC_Payment_Gateway {
 	 * 处理查询请求时的订单号
 	 */
 	public function query_order() {
-		$order_id  = isset( $_GET[ 'order_id' ] ) ? (int) $_GET[ 'order_id' ] : false;
-		$order_key = isset( $_GET[ 'order_key' ] ) ? wc_clean( wp_unslash( $_GET[ 'order_key' ] ) ) : '';
+		$nonce = isset( $_POST[ 'nonce' ] ) && is_string( $_POST[ 'nonce' ] ) ? sanitize_text_field( wp_unslash( $_POST[ 'nonce' ] ) ) : '';
+		if ( ( $_SERVER[ 'REQUEST_METHOD' ] ?? '' ) !== 'POST' || ! wp_verify_nonce( $nonce, 'wprs_wc_wechatpay_qrcode' ) ) {
+			wp_send_json_error( __( 'Invalid request.', 'wenprise-wechatpay-checkout-for-woocommerce' ), 403 );
+		}
+
+		$order_id  = isset( $_POST[ 'order_id' ] ) ? absint( wp_unslash( $_POST[ 'order_id' ] ) ) : 0;
+		$order_key = isset( $_POST[ 'order_key' ] ) && is_string( $_POST[ 'order_key' ] ) ? wc_clean( wp_unslash( $_POST[ 'order_key' ] ) ) : '';
 
 		if ( $order_id ) {
 			$order = $this->get_accessible_order( $order_id, $order_key );
@@ -1335,8 +1404,9 @@ class PaymentGateway extends \WC_Payment_Gateway {
 			if ( Helpers::data_get( $result_data, 'return_code' ) === 'SUCCESS'
 			     && Helpers::data_get( $result_data, 'result_code' ) === 'SUCCESS'
 			     && Helpers::data_get( $result_data, 'trade_state' ) === 'SUCCESS'
+			     && (string) Helpers::data_get( $result_data, 'out_trade_no' ) === (string) $current_order_number
 			) {
-				if ( $this->is_notify_amount_valid( $order, $result_data ) ) {
+				if ( $this->is_notify_merchant_valid( $result_data ) && $this->is_notify_amount_valid( $order, $result_data ) ) {
 					$this->complete_order( $order, $result_data );
 					wp_send_json_success( $order->get_checkout_order_received_url() );
 				}
@@ -1357,13 +1427,13 @@ class PaymentGateway extends \WC_Payment_Gateway {
 	 * 刷新微信扫码支付二维码。
 	 */
 	public function refresh_qrcode() {
-		$nonce = isset( $_POST[ 'nonce' ] ) ? sanitize_text_field( wp_unslash( $_POST[ 'nonce' ] ) ) : '';
+		$nonce = isset( $_POST[ 'nonce' ] ) && is_string( $_POST[ 'nonce' ] ) ? sanitize_text_field( wp_unslash( $_POST[ 'nonce' ] ) ) : '';
 		if ( ! wp_verify_nonce( $nonce, 'wprs_wc_wechatpay_qrcode' ) ) {
 			wp_send_json_error( __( 'Invalid request.', 'wenprise-wechatpay-checkout-for-woocommerce' ), 403 );
 		}
 
 		$order_id  = isset( $_POST[ 'order_id' ] ) ? absint( wp_unslash( $_POST[ 'order_id' ] ) ) : 0;
-		$order_key = isset( $_POST[ 'order_key' ] ) ? wc_clean( wp_unslash( $_POST[ 'order_key' ] ) ) : '';
+		$order_key = isset( $_POST[ 'order_key' ] ) && is_string( $_POST[ 'order_key' ] ) ? wc_clean( wp_unslash( $_POST[ 'order_key' ] ) ) : '';
 
 		$order = $this->get_accessible_order( $order_id, $order_key );
 
@@ -1396,11 +1466,20 @@ class PaymentGateway extends \WC_Payment_Gateway {
 
 	/**
 	 * 检查小程序登录接口是否触发频率限制。
+	 * 仅使用 REMOTE_ADDR 与全局配额桶，避免通过伪造 X-Forwarded-For 绕过限流或导致 wp_options 膨胀。
 	 *
 	 * @return bool
 	 */
 	private function is_mini_app_login_rate_limited(): bool {
-		$client_ip = Helpers::get_client_ip();
+		$global_key   = 'wprs_wc_wechatpay_mini_app_login_global';
+		$global_count = (int) get_transient( $global_key );
+
+		if ( $global_count >= 120 ) {
+			return true;
+		}
+
+		$remote_ip = isset( $_SERVER[ 'REMOTE_ADDR' ] ) && is_string( $_SERVER[ 'REMOTE_ADDR' ] ) ? $_SERVER[ 'REMOTE_ADDR' ] : '';
+		$client_ip = filter_var( $remote_ip, FILTER_VALIDATE_IP ) ? $remote_ip : 'unknown';
 		$rate_key  = 'wprs_wc_wechatpay_mini_app_login_' . md5( $client_ip );
 		$count     = (int) get_transient( $rate_key );
 
@@ -1408,6 +1487,7 @@ class PaymentGateway extends \WC_Payment_Gateway {
 			return true;
 		}
 
+		set_transient( $global_key, $global_count + 1, MINUTE_IN_SECONDS );
 		set_transient( $rate_key, $count + 1, MINUTE_IN_SECONDS );
 
 		return false;
@@ -1418,11 +1498,15 @@ class PaymentGateway extends \WC_Payment_Gateway {
 	 * 小程序登录接口，使用微信 code 换取 openid。
 	 */
 	function mini_app_login() {
+		if ( trim( (string) $this->mini_app_id ) === '' || trim( (string) $this->mini_app_secret ) === '' ) {
+			wp_send_json_error( __( 'Mini app login is not configured.', 'wenprise-wechatpay-checkout-for-woocommerce' ), 403 );
+		}
+
 		if ( $this->is_mini_app_login_rate_limited() ) {
 			wp_send_json_error( __( 'Too many requests, please try again later.', 'wenprise-wechatpay-checkout-for-woocommerce' ), 429 );
 		}
 
-		if ( ! isset( $_GET[ 'code' ] ) ) {
+		if ( ! isset( $_GET[ 'code' ] ) || ! is_string( $_GET[ 'code' ] ) ) {
 			wp_send_json_error( 'Missing code param' );
 		}
 

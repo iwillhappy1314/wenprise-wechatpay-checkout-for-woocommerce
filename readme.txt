@@ -7,7 +7,7 @@ Requires at least: 4.7
 Tested up to: 7.0
 WC requires at least: 3.5
 WC tested up to: 10.0
-Stable tag: 2.2.2
+Stable tag: 2.2.3
 License: GPL-2.0+
 
 WeChat payment gateway for WooCommerce, WooCommerce 微信免费全功能支付网关。
@@ -149,6 +149,13 @@ wx.login({
 * payment
 
 ## Changelog ##
+
+### 2.2.3 ###
+* 修复未授权访问微信支付页时脚本数据泄露订单凭据的问题，并避免非微信环境无谓初始化 SDK
+* 移除前端签名包中的敏感原始字符串，防止泄露 jsapi_ticket
+* 增强微信支付回调验签、商户号/应用 ID 与订单号前缀校验，修复空 API 密钥风险及无条件错误日志输出
+* 增强订单查询接口 CSRF 校验、小程序登录频率限制及订单金额精度处理
+* 新增支付页访问控制回归测试
 
 ### 2.2.0 ###
 * 增强安全性

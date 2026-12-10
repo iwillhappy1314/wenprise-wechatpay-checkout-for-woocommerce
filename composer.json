@@ -53,6 +53,7 @@
     }
   },
   "scripts": {
+    "test:payment-page-security": "@php tests/payment-page-security-smoke.php",
     "prefix-namespaces": [
       "@php strauss.phar"
     ],

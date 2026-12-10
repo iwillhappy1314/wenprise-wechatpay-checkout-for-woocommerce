@@ -38,6 +38,7 @@ class Init {
 
 			wp_localize_script( 'wprs-wc-wechatpay-scripts', 'WpWooWechatData', [
 				'query_url' => WC()->api_request_url( 'wprs-wc-wechatpay-query' ),
+				'nonce'     => wp_create_nonce( 'wprs_wc_wechatpay_qrcode' ),
 			] );
 		}
 	}

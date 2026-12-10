@@ -143,8 +143,11 @@ class SDK
         $jsapiTicket = $this->getJsApiTicket();
 
         // 注意 URL 一定要动态获取，不能 hardcode.
-        $protocol = (( ! empty($_SERVER[ 'HTTPS' ]) && $_SERVER[ 'HTTPS' ] !== 'off') || $_SERVER[ 'SERVER_PORT' ] === 443) ? 'https://' : 'http://';
-        $url      = "$protocol$_SERVER[HTTP_HOST]$_SERVER[REQUEST_URI]";
+        $is_https = ( ! empty( $_SERVER[ 'HTTPS' ] ) && $_SERVER[ 'HTTPS' ] !== 'off' ) || ( isset( $_SERVER[ 'SERVER_PORT' ] ) && (int) $_SERVER[ 'SERVER_PORT' ] === 443 );
+        $protocol = $is_https ? 'https://' : 'http://';
+        $host     = isset( $_SERVER[ 'HTTP_HOST' ] ) ? preg_replace( '/[\r\n\s]+/', '', (string) wp_unslash( $_SERVER[ 'HTTP_HOST' ] ) ) : '';
+        $uri      = isset( $_SERVER[ 'REQUEST_URI' ] ) ? preg_replace( '/[\r\n]+/', '', (string) wp_unslash( $_SERVER[ 'REQUEST_URI' ] ) ) : '';
+        $url      = $protocol . $host . $uri;
 
         $timestamp = time();
         $nonceStr  = $this->create_nonce_string();
@@ -160,7 +163,6 @@ class SDK
             'timestamp' => $timestamp,
             'url'       => $url,
             'signature' => $signature,
-            'rawString' => $string,
         ];
     }
 

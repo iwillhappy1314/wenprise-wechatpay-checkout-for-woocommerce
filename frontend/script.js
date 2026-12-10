@@ -143,11 +143,12 @@
         }
 
         $.ajax({
-            type    : 'GET',
+            type    : 'POST',
             url     : WpWooWechatData.query_url,
             data    : {
                 order_id : order_id,
                 order_key: order_key,
+                nonce    : WpWooWechatData.nonce,
                 t        : Date.now(), // 增加时间戳，防止移动端浏览器缓存请求
             },
             dataType: 'json',
